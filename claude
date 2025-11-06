@@ -1,0 +1,2094 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Search, Plus, Package, Users, Settings, Download, Upload, Printer, Camera, X, Edit2, Save, Trash2, BarChart, ScanLine, FileSpreadsheet, ShoppingCart, DollarSign } from 'lucide-react';
+
+const WEIGHT_UNITS = ['g', 'kg', 'oz', 'ct', 'dwt', 'gn'];
+const DEFAULT_METAL_TYPES = ['Gold', 'Silver', 'Platinum', 'White Gold', 'Rose Gold', 'Palladium'];
+const DEFAULT_GEMSTONES = ['Diamond', 'Ruby', 'Sapphire', 'Emerald', 'Pearl', 'Amethyst', 'Topaz', 'Opal'];
+const DEFAULT_CATEGORIES = ['Ring', 'Necklace', 'Bracelet', 'Earrings', 'Watch', 'Custom Piece', 'Loose Stone'];
+const PAYMENT_METHODS = ['Cash', 'Card', 'Bank Transfer', 'Check', 'Other'];
+
+const DB = {
+  data: {
+    items: [],
+    customers: [],
+    sales: [],
+    settings: {
+      password: '',
+      passwordEnabled: false,
+      backupInterval: 'daily',
+      labelWidth: 50,
+      labelHeight: 30,
+      metalTypes: [...DEFAULT_METAL_TYPES],
+      gemstones: [...DEFAULT_GEMSTONES],
+      categories: [...DEFAULT_CATEGORIES],
+      suppliers: []
+    },
+    customFields: [],
+    initialized: false
+  },
+  
+  init() {
+    if (!this.data.initialized) {
+      this.data.initialized = true;
+    }
+  },
+  
+  getItems() { return this.data.items; },
+  saveItems(items) { this.data.items = items; },
+  getCustomers() { return this.data.customers; },
+  saveCustomers(customers) { this.data.customers = customers; },
+  getSales() { return this.data.sales; },
+  saveSales(sales) { this.data.sales = sales; },
+  getSettings() { return this.data.settings; },
+  saveSettings(settings) { this.data.settings = settings; },
+  getCustomFields() { return this.data.customFields; },
+  saveCustomFields(fields) { this.data.customFields = fields; }
+};
+
+function App() {
+  const [currentView, setCurrentView] = useState('inventory');
+  const [items, setItems] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [sales, setSales] = useState([]);
+  const [settings, setSettings] = useState({});
+  const [customFields, setCustomFields] = useState([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filters, setFilters] = useState({});
+  const [selectedItem, setSelectedItem] = useState(null);
+  const [showAddItem, setShowAddItem] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
+  const scannerInputRef = useRef(null);
+
+  useEffect(() => {
+    DB.init();
+    loadData();
+  }, []);
+
+  const loadData = () => {
+    setItems(DB.getItems());
+    setCustomers(DB.getCustomers());
+    setSales(DB.getSales());
+    setSettings(DB.getSettings());
+    setCustomFields(DB.getCustomFields());
+  };
+
+  const generateSKU = () => {
+    return 'JWL' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substr(2, 5).toUpperCase();
+  };
+
+  const generateQRCode = (sku) => {
+    return `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${sku}`;
+  };
+
+  const addItem = (itemData) => {
+    const sku = itemData.sku || generateSKU();
+    const newItem = {
+      ...itemData,
+      id: Date.now().toString(),
+      sku: sku,
+      qrCode: generateQRCode(sku),
+      statusHistory: [{
+        status: itemData.status || 'in_stock',
+        date: new Date().toISOString(),
+        note: 'Item added to inventory'
+      }],
+      dateAdded: new Date().toISOString()
+    };
+    const updatedItems = [...items, newItem];
+    setItems(updatedItems);
+    DB.saveItems(updatedItems);
+    setShowAddItem(false);
+  };
+
+  const updateItem = (itemId, updates) => {
+    const updatedItems = items.map(item => {
+      if (item.id === itemId) {
+        const statusChanged = updates.status && updates.status !== item.status;
+        return {
+          ...item,
+          ...updates,
+          statusHistory: statusChanged ? [
+            ...item.statusHistory,
+            {
+              status: updates.status,
+              date: new Date().toISOString(),
+              note: updates.statusNote || 'Status updated'
+            }
+          ] : item.statusHistory
+        };
+      }
+      return item;
+    });
+    setItems(updatedItems);
+    DB.saveItems(updatedItems);
+  };
+
+  const deleteItem = (itemId) => {
+    if (confirm('Are you sure you want to delete this item?')) {
+      const updatedItems = items.filter(item => item.id !== itemId);
+      setItems(updatedItems);
+      DB.saveItems(updatedItems);
+      setSelectedItem(null);
+    }
+  };
+
+  const handleScan = (e) => {
+    if (e.key === 'Enter') {
+      const sku = e.target.value.trim();
+      const item = items.find(i => i.sku === sku);
+      if (item) {
+        setSelectedItem(item);
+        setShowScanner(false);
+      } else {
+        alert('Item not found with SKU: ' + sku);
+      }
+      e.target.value = '';
+    }
+  };
+
+  const exportToCSV = () => {
+    const headers = ['SKU', 'Name', 'Description', 'Category', 'Cost', 'Selling Price', 'Discount Price', 
+                     'Metal Type', 'Metal Weight', 'Metal Weight Unit', 'Gemstones', 'Total Gemstone Weight',
+                     'Karat', 'Size', 'Status', 'Supplier Name', 'Supplier Phone', 'Date Added'];
+    
+    const rows = items.map(item => [
+      item.sku, item.name, item.description, item.category, item.cost, item.sellingPrice,
+      item.discountPrice, item.metalType, item.metalWeight, item.metalWeightUnit,
+      item.gemstones?.map(g => `${g.quantity}x ${g.type} ${g.weight}${g.weightUnit}`).join('; '),
+      item.totalGemstoneWeight || '', item.karat, item.size, item.status, 
+      item.supplierName, item.supplierPhone, item.dateAdded
+    ]);
+
+    const csv = [headers, ...rows].map(row => row.map(cell => `"${cell || ''}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `inventory_${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+  };
+
+  const downloadTemplate = () => {
+    const headers = ['SKU', 'Name', 'Description', 'Category', 'Cost', 'Selling Price', 'Metal Type', 
+                     'Metal Weight', 'Metal Weight Unit', 'Karat', 'Size', 'Status', 'Supplier Name', 'Supplier Phone'];
+    const csv = headers.join(',');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'jewelry_inventory_template.csv';
+    a.click();
+  };
+
+  const filteredItems = items.filter(item => {
+    const matchesSearch = !searchTerm || 
+      item.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.sku?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.gemstones?.some(g => g.type?.toLowerCase().includes(searchTerm.toLowerCase())) ||
+      item.metalType?.toLowerCase().includes(searchTerm.toLowerCase());
+    
+    const matchesFilters = Object.entries(filters).every(([key, value]) => {
+      if (!value) return true;
+      return item[key] === value;
+    });
+
+    return matchesSearch && matchesFilters;
+  });
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="bg-white border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <Package className="w-8 h-8 text-blue-600" />
+            <h1 className="text-2xl font-semibold text-gray-900">Jewelry Inventory</h1>
+          </div>
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => setShowScanner(!showScanner)}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2"
+            >
+              <ScanLine className="w-4 h-4" />
+              <span>Scan QR</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="flex max-w-7xl mx-auto">
+        <aside className="w-64 bg-white border-r border-gray-200 min-h-screen p-4">
+          <nav className="space-y-2">
+            <NavItem icon={Package} label="Inventory" active={currentView === 'inventory'} onClick={() => setCurrentView('inventory')} />
+            <NavItem icon={ShoppingCart} label="Seller" active={currentView === 'seller'} onClick={() => setCurrentView('seller')} />
+            <NavItem icon={DollarSign} label="Sold Items" active={currentView === 'sold'} onClick={() => setCurrentView('sold')} />
+            <NavItem icon={Users} label="Customers" active={currentView === 'customers'} onClick={() => setCurrentView('customers')} />
+            <NavItem icon={BarChart} label="Reports" active={currentView === 'reports'} onClick={() => setCurrentView('reports')} />
+            <NavItem icon={Settings} label="Settings" active={currentView === 'settings'} onClick={() => setCurrentView('settings')} />
+          </nav>
+        </aside>
+
+        <main className="flex-1 p-6">
+          {showScanner && (
+            <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="font-medium text-blue-900">Scan QR Code or Barcode</h3>
+                <button onClick={() => setShowScanner(false)} className="text-blue-600 hover:text-blue-800">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <input
+                ref={scannerInputRef}
+                type="text"
+                placeholder="Scan or enter SKU and press Enter..."
+                className="w-full px-4 py-2 border border-blue-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                onKeyPress={handleScan}
+                autoFocus
+              />
+            </div>
+          )}
+
+          {currentView === 'inventory' && (
+            <InventoryView
+              items={filteredItems.filter(i => i.status !== 'sold')}
+              searchTerm={searchTerm}
+              setSearchTerm={setSearchTerm}
+              filters={filters}
+              setFilters={setFilters}
+              onAddItem={() => setShowAddItem(true)}
+              onSelectItem={setSelectedItem}
+              onExport={exportToCSV}
+              onDownloadTemplate={downloadTemplate}
+            />
+          )}
+
+          {currentView === 'seller' && (
+            <SellerView
+              items={items}
+              customers={customers}
+              setCustomers={setCustomers}
+              sales={sales}
+              setSales={setSales}
+              updateItem={updateItem}
+            />
+          )}
+
+          {currentView === 'sold' && (
+            <SoldItemsView
+              items={items.filter(i => i.status === 'sold')}
+              sales={sales}
+            />
+          )}
+
+          {currentView === 'customers' && (
+            <CustomersView customers={customers} setCustomers={setCustomers} />
+          )}
+
+          {currentView === 'reports' && (
+            <ReportsView items={items} customers={customers} sales={sales} />
+          )}
+
+          {currentView === 'settings' && (
+            <SettingsView
+              settings={settings}
+              setSettings={setSettings}
+              customFields={customFields}
+              setCustomFields={setCustomFields}
+            />
+          )}
+        </main>
+      </div>
+
+      {showAddItem && (
+        <AddItemModal
+          onClose={() => setShowAddItem(false)}
+          onAdd={addItem}
+          customFields={customFields}
+          settings={settings}
+        />
+      )}
+
+      {selectedItem && (
+        <ItemDetailModal
+          item={selectedItem}
+          onClose={() => setSelectedItem(null)}
+          onUpdate={updateItem}
+          onDelete={deleteItem}
+          customFields={customFields}
+          settings={settings}
+        />
+      )}
+    </div>
+  );
+}
+
+function NavItem({ icon: Icon, label, active, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors ${
+        active ? 'bg-blue-50 text-blue-600' : 'text-gray-700 hover:bg-gray-50'
+      }`}
+    >
+      <Icon className="w-5 h-5" />
+      <span className="font-medium">{label}</span>
+    </button>
+  );
+}
+
+function InventoryView({ items, searchTerm, setSearchTerm, filters, setFilters, onAddItem, onSelectItem, onExport, onDownloadTemplate }) {
+  const [showBulkUpload, setShowBulkUpload] = useState(false);
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <h2 className="text-2xl font-semibold text-gray-900">Inventory ({items.length})</h2>
+        <div className="flex space-x-2">
+          <button onClick={onDownloadTemplate} className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 flex items-center space-x-2">
+            <Download className="w-4 h-4" />
+            <span>Template</span>
+          </button>
+          <button onClick={() => setShowBulkUpload(true)} className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 flex items-center space-x-2">
+            <Upload className="w-4 h-4" />
+            <span>Bulk Upload</span>
+          </button>
+          <button onClick={onExport} className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 flex items-center space-x-2">
+            <Download className="w-4 h-4" />
+            <span>Export</span>
+          </button>
+          <button onClick={onAddItem} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2">
+            <Plus className="w-4 h-4" />
+            <span>Add Item</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
+        <div className="flex items-center space-x-4">
+          <div className="flex-1 relative">
+            <Search className="w-5 h-5 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search by name, SKU, gemstone, metal type..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <select
+            value={filters.status || ''}
+            onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+            className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">All Status</option>
+            <option value="in_stock">In Stock</option>
+            <option value="consignment">On Consignment</option>
+            <option value="repair">For Repair</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+        <table className="w-full">
+          <thead className="bg-gray-50 border-b border-gray-200">
+            <tr>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">SKU</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Category</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Price</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200">
+            {items.map(item => (
+              <tr key={item.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => onSelectItem(item)}>
+                <td className="px-6 py-4 text-sm font-medium text-gray-900">{item.sku}</td>
+                <td className="px-6 py-4 text-sm text-gray-700">{item.name}</td>
+                <td className="px-6 py-4 text-sm text-gray-700">{item.category}</td>
+                <td className="px-6 py-4 text-sm text-gray-700">${item.sellingPrice}</td>
+                <td className="px-6 py-4">
+                  <span className={`px-2 py-1 text-xs rounded-full ${
+                    item.status === 'in_stock' ? 'bg-green-100 text-green-800' :
+                    item.status === 'consignment' ? 'bg-yellow-100 text-yellow-800' :
+                    'bg-red-100 text-red-800'
+                  }`}>
+                    {item.status?.replace('_', ' ')}
+                  </span>
+                </td>
+                <td className="px-6 py-4 text-sm">
+                  <button className="text-blue-600 hover:text-blue-800">View</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {items.length === 0 && (
+          <div className="text-center py-12 text-gray-500">
+            No items found. Add your first item to get started.
+          </div>
+        )}
+      </div>
+
+      {showBulkUpload && (
+        <BulkUploadModal
+          onClose={() => setShowBulkUpload(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function AddItemModal({ onClose, onAdd, customFields, settings }) {
+  const [formData, setFormData] = useState({
+    name: '',
+    description: '',
+    category: '',
+    cost: '',
+    sellingPrice: '',
+    discountPrice: '',
+    metalType: '',
+    metalWeight: '',
+    metalWeightUnit: 'g',
+    gemstones: [],
+    karat: '',
+    size: '',
+    status: 'in_stock',
+    supplierName: '',
+    supplierPhone: ''
+  });
+
+  const [currentGemstone, setCurrentGemstone] = useState({
+    type: '',
+    quantity: '',
+    weight: '',
+    weightUnit: 'ct',
+    details: ''
+  });
+
+  const addGemstone = () => {
+    if (currentGemstone.type && currentGemstone.weight) {
+      setFormData({
+        ...formData,
+        gemstones: [...formData.gemstones, { ...currentGemstone, id: Date.now() }]
+      });
+      setCurrentGemstone({ type: '', quantity: '', weight: '', weightUnit: 'ct', details: '' });
+    }
+  };
+
+  const removeGemstone = (id) => {
+    setFormData({
+      ...formData,
+      gemstones: formData.gemstones.filter(g => g.id !== id)
+    });
+  };
+
+  const handleSupplierChange = (field, value) => {
+    const supplier = settings.suppliers?.find(s => 
+      s[field].toLowerCase() === value.toLowerCase()
+    );
+    
+    if (supplier) {
+      setFormData({
+        ...formData,
+        supplierName: supplier.name,
+        supplierPhone: supplier.phone
+      });
+    } else {
+      setFormData({ ...formData, [field]: value });
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onAdd(formData);
+  };
+
+  const totalGemstonesByType = formData.gemstones.reduce((acc, gem) => {
+    const key = gem.type;
+    if (!acc[key]) {
+      acc[key] = { weight: 0, unit: gem.weightUnit };
+    }
+    acc[key].weight += parseFloat(gem.weight) || 0;
+    return acc;
+  }, {});
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto">
+      <div className="bg-white rounded-lg max-w-5xl w-full my-8">
+        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between rounded-t-lg">
+          <h3 className="text-xl font-semibold text-gray-900">Add New Item</h3>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[calc(100vh-200px)] overflow-y-auto">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+              <input
+                type="text"
+                required
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
+              <select
+                value={formData.category}
+                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Select Category</option>
+                {settings.categories?.map(cat => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+              <textarea
+                value={formData.description}
+                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                rows="3"
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Cost</label>
+              <input
+                type="number"
+                step="0.01"
+                value={formData.cost}
+                onChange={(e) => setFormData({ ...formData, cost: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Selling Price *</label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={formData.sellingPrice}
+                onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Discount Price</label>
+              <input
+                type="number"
+                step="0.01"
+                value={formData.discountPrice}
+                onChange={(e) => setFormData({ ...formData, discountPrice: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Metal Type</label>
+              <select
+                value={formData.metalType}
+                onChange={(e) => setFormData({ ...formData, metalType: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Select Metal Type</option>
+                {settings.metalTypes?.map(metal => (
+                  <option key={metal} value={metal}>{metal}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Metal Weight</label>
+              <div className="flex space-x-2">
+                <input
+                  type="number"
+                  step="0.01"
+                  value={formData.metalWeight}
+                  onChange={(e) => setFormData({ ...formData, metalWeight: e.target.value })}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <select
+                  value={formData.metalWeightUnit}
+                  onChange={(e) => setFormData({ ...formData, metalWeightUnit: e.target.value })}
+                  className="w-20 px-2 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {WEIGHT_UNITS.map(unit => (
+                    <option key={unit} value={unit}>{unit}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Karat</label>
+              <input
+                type="text"
+                placeholder="e.g., 14K, 18K"
+                value={formData.karat}
+                onChange={(e) => setFormData({ ...formData, karat: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Size</label>
+              <input
+                type="text"
+                placeholder="e.g., 7, Medium"
+                value={formData.size}
+                onChange={(e) => setFormData({ ...formData, size: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+              <select
+                value={formData.status}
+                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="in_stock">In Stock</option>
+                <option value="consignment">On Consignment</option>
+                <option value="repair">For Repair</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Supplier Name</label>
+              <input
+                type="text"
+                list="supplierNames"
+                value={formData.supplierName}
+                onChange={(e) => handleSupplierChange('supplierName', e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <datalist id="supplierNames">
+                {settings.suppliers?.map(s => (
+                  <option key={s.name} value={s.name} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Supplier Phone</label>
+              <input
+                type="tel"
+                list="supplierPhones"
+                value={formData.supplierPhone}
+                onChange={(e) => handleSupplierChange('supplierPhone', e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <datalist id="supplierPhones">
+                {settings.suppliers?.map(s => (
+                  <option key={s.phone} value={s.phone} />
+                ))}
+              </datalist>
+            </div>
+          </div>
+
+          <div className="border-t pt-4">
+            <h4 className="font-semibold text-gray-900 mb-3">Gemstones</h4>
+            
+            <div className="grid grid-cols-6 gap-2 mb-3">
+              <div className="col-span-2">
+                <select
+                  value={currentGemstone.type}
+                  onChange={(e) => setCurrentGemstone({ ...currentGemstone, type: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Select Gemstone</option>
+                  {settings.gemstones?.map(gem => (
+                    <option key={gem} value={gem}>{gem}</option>
+                  ))}
+                </select>
+              </div>
+              
+              <input
+                type="number"
+                placeholder="Qty"
+                value={currentGemstone.quantity}
+                onChange={(e) => setCurrentGemstone({ ...currentGemstone, quantity: e.target.value })}
+                className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Weight"
+                value={currentGemstone.weight}
+                onChange={(e) => setCurrentGemstone({ ...currentGemstone, weight: e.target.value })}
+                className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              
+              <select
+                value={currentGemstone.weightUnit}
+                onChange={(e) => setCurrentGemstone({ ...currentGemstone, weightUnit: e.target.value })}
+                className="px-2 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {WEIGHT_UNITS.map(unit => (
+                  <option key={unit} value={unit}>{unit}</option>
+                ))}
+              </select>
+              
+              <button
+                type="button"
+                onClick={addGemstone}
+                className="px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="mb-3">
+              <input
+                type="text"
+                placeholder="Details (e.g., VVS K colored)"
+                value={currentGemstone.details}
+                onChange={(e) => setCurrentGemstone({ ...currentGemstone, details: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            {formData.gemstones.length > 0 && (
+              <div className="space-y-2">
+                {formData.gemstones.map(gem => (
+                  <div key={gem.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                    <div className="flex-1">
+                      <span className="font-medium">{gem.quantity}x {gem.type}</span>
+                      <span className="text-gray-600 ml-2">{gem.weight}{gem.weightUnit}</span>
+                      {gem.details && <span className="text-sm text-gray-500 ml-2">({gem.details})</span>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeGemstone(gem.id)}
+                      className="text-red-600 hover:text-red-800"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+                
+                {Object.keys(totalGemstonesByType).length > 0 && (
+                  <div className="mt-3 p-3 bg-blue-50 rounded-lg">
+                    <div className="text-sm font-medium text-blue-900 mb-1">Total by Type:</div>
+                    {Object.entries(totalGemstonesByType).map(([type, data]) => (
+                      <div key={type} className="text-sm text-blue-800">
+                        {type}: {data.weight.toFixed(2)}{data.unit}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {customFields.map(field => (
+            <div key={field.id}>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{field.name}</label>
+              <input
+                type={field.type}
+                value={formData[field.id] || ''}
+                onChange={(e) => setFormData({ ...formData, [field.id]: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          ))}
+
+          <div className="flex justify-end space-x-3 pt-4 border-t">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            >
+              Add Item
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function SellerView({ items, customers, setCustomers, sales, setSales, updateItem }) {
+  const [cart, setCart] = useState([]);
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [showAddCustomer, setShowAddCustomer] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('');
+  const [scanInput, setScanInput] = useState('');
+  const [searchCustomer, setSearchCustomer] = useState('');
+
+  const addToCart = (sku) => {
+    const item = items.find(i => i.sku === sku && i.status !== 'sold');
+    if (item) {
+      const alreadyInCart = cart.find(c => c.id === item.id);
+      if (alreadyInCart) {
+        alert('Item already in cart');
+      } else {
+        setCart([...cart, { ...item, actualPrice: item.sellingPrice }]);
+      }
+      setScanInput('');
+    } else {
+      alert('Item not found or already sold');
+      setScanInput('');
+    }
+  };
+
+  const removeFromCart = (itemId) => {
+    setCart(cart.filter(c => c.id !== itemId));
+  };
+
+  const updateCartItemPrice = (itemId, price) => {
+    setCart(cart.map(c => c.id === itemId ? { ...c, actualPrice: price } : c));
+  };
+
+  const completeSale = () => {
+    if (cart.length === 0) {
+      alert('Cart is empty');
+      return;
+    }
+    if (!selectedCustomer) {
+      alert('Please select a customer');
+      return;
+    }
+
+    const sale = {
+      id: Date.now().toString(),
+      items: cart.map(c => ({
+        itemId: c.id,
+        sku: c.sku,
+        name: c.name,
+        category: c.category,
+        cost: c.cost,
+        originalPrice: c.sellingPrice,
+        actualPrice: c.actualPrice,
+        discount: parseFloat(c.sellingPrice) - parseFloat(c.actualPrice)
+      })),
+      customerId: selectedCustomer.id,
+      customerName: selectedCustomer.name,
+      customerPhone: selectedCustomer.phone,
+      paymentMethod: paymentMethod,
+      totalAmount: cart.reduce((sum, c) => sum + parseFloat(c.actualPrice), 0),
+      totalDiscount: cart.reduce((sum, c) => sum + (parseFloat(c.sellingPrice) - parseFloat(c.actualPrice)), 0),
+      date: new Date().toISOString()
+    };
+
+    cart.forEach(item => {
+      updateItem(item.id, {
+        status: 'sold',
+        soldPrice: item.actualPrice,
+        soldDate: new Date().toISOString(),
+        soldTo: selectedCustomer.id,
+        paymentMethod: paymentMethod,
+        statusNote: `Sold to ${selectedCustomer.name} for ${item.actualPrice}`
+      });
+    });
+
+    const updatedSales = [...sales, sale];
+    setSales(updatedSales);
+    DB.saveSales(updatedSales);
+
+    const updatedCustomer = {
+      ...selectedCustomer,
+      purchaseHistory: [...(selectedCustomer.purchaseHistory || []), sale.id]
+    };
+    const updatedCustomers = customers.map(c => c.id === selectedCustomer.id ? updatedCustomer : c);
+    setCustomers(updatedCustomers);
+    DB.saveCustomers(updatedCustomers);
+
+    printReceipt(sale);
+    
+    setCart([]);
+    setSelectedCustomer(null);
+    setPaymentMethod('');
+    alert('Sale completed successfully!');
+  };
+
+  const printReceipt = (sale) => {
+    const printWindow = window.open('', '', 'width=800,height=600');
+    const itemsHtml = sale.items.map(item => `
+      <tr>
+        <td style="padding:8px;border-bottom:1px solid #ddd;">
+          <img src="https://api.qrserver.com/v1/create-qr-code/?size=80x80&data=${item.sku}" style="width:60px;height:60px;"/>
+        </td>
+        <td style="padding:8px;border-bottom:1px solid #ddd;">${item.sku}</td>
+        <td style="padding:8px;border-bottom:1px solid #ddd;">${item.name}</td>
+        <td style="padding:8px;border-bottom:1px solid #ddd;">${item.category}</td>
+        <td style="padding:8px;border-bottom:1px solid #ddd;text-align:right;">${parseFloat(item.actualPrice).toFixed(2)}</td>
+      </tr>
+    `).join('');
+
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>Receipt - ${new Date(sale.date).toLocaleString()}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 20px; }
+            h1 { text-align: center; margin-bottom: 20px; }
+            .info { margin-bottom: 20px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+            th { background: #f5f5f5; padding: 10px; text-align: left; border-bottom: 2px solid #ddd; }
+            .total { font-size: 18px; font-weight: bold; text-align: right; margin-top: 20px; }
+          </style>
+        </head>
+        <body>
+          <h1>Sales Receipt</h1>
+          <div class="info">
+            <strong>Date:</strong> ${new Date(sale.date).toLocaleString()}<br/>
+            <strong>Customer:</strong> ${sale.customerName} (${sale.customerPhone})<br/>
+            <strong>Payment Method:</strong> ${sale.paymentMethod || 'N/A'}
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>QR Code</th>
+                <th>SKU</th>
+                <th>Item</th>
+                <th>Category</th>
+                <th style="text-align:right;">Price</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${itemsHtml}
+            </tbody>
+          </table>
+          ${sale.totalDiscount > 0 ? `<div style="text-align:right;color:#d9534f;font-weight:bold;">Total Discount: ${sale.totalDiscount.toFixed(2)}</div>` : ''}
+          <div class="total">Total: ${sale.totalAmount.toFixed(2)}</div>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.print();
+  };
+
+  const filteredCustomers = customers.filter(c =>
+    c.name.toLowerCase().includes(searchCustomer.toLowerCase()) ||
+    c.phone.includes(searchCustomer)
+  ).sort((a, b) => {
+    const aRecent = a.purchaseHistory?.length || 0;
+    const bRecent = b.purchaseHistory?.length || 0;
+    return bRecent - aRecent;
+  });
+
+  const cartTotal = cart.reduce((sum, c) => sum + parseFloat(c.actualPrice), 0);
+
+  return (
+    <div>
+      <h2 className="text-2xl font-semibold text-gray-900 mb-6">Point of Sale</h2>
+
+      <div className="grid grid-cols-2 gap-6">
+        <div>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
+            <h3 className="font-semibold mb-3">Scan Item</h3>
+            <div className="flex space-x-2">
+              <input
+                type="text"
+                placeholder="Scan or enter SKU..."
+                value={scanInput}
+                onChange={(e) => setScanInput(e.target.value)}
+                onKeyPress={(e) => {
+                  if (e.key === 'Enter') {
+                    addToCart(scanInput);
+                  }
+                }}
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                autoFocus
+              />
+              <button
+                onClick={() => addToCart(scanInput)}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-lg border border-gray-200 p-4">
+            <h3 className="font-semibold mb-3">Shopping Cart ({cart.length})</h3>
+            
+            {cart.length === 0 ? (
+              <div className="text-center py-8 text-gray-500">
+                Cart is empty. Scan items to add.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {cart.map(item => (
+                  <div key={item.id} className="border rounded-lg p-3">
+                    <div className="flex justify-between items-start mb-2">
+                      <div>
+                        <div className="font-medium">{item.name}</div>
+                        <div className="text-sm text-gray-600">{item.sku} • {item.category}</div>
+                      </div>
+                      <button
+                        onClick={() => removeFromCart(item.id)}
+                        className="text-red-600 hover:text-red-800"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <span className="text-sm text-gray-600">Price:</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={item.actualPrice}
+                        onChange={(e) => updateCartItemPrice(item.id, e.target.value)}
+                        className="flex-1 px-2 py-1 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      {parseFloat(item.actualPrice) < parseFloat(item.sellingPrice) && (
+                        <span className="text-xs text-red-600">
+                          (-${(parseFloat(item.sellingPrice) - parseFloat(item.actualPrice)).toFixed(2)})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                
+                <div className="border-t pt-3 mt-3">
+                  <div className="flex justify-between text-lg font-bold">
+                    <span>Total:</span>
+                    <span>${cartTotal.toFixed(2)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
+            <h3 className="font-semibold mb-3">Customer</h3>
+            
+            {!selectedCustomer ? (
+              <>
+                <div className="mb-3">
+                  <input
+                    type="text"
+                    placeholder="Search customer by name or phone..."
+                    value={searchCustomer}
+                    onChange={(e) => setSearchCustomer(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                
+                <div className="max-h-64 overflow-y-auto space-y-2 mb-3">
+                  {filteredCustomers.map(customer => (
+                    <button
+                      key={customer.id}
+                      onClick={() => setSelectedCustomer(customer)}
+                      className="w-full text-left p-3 border rounded-lg hover:bg-gray-50"
+                    >
+                      <div className="font-medium">{customer.name}</div>
+                      <div className="text-sm text-gray-600">{customer.phone}</div>
+                      {customer.purchaseHistory?.length > 0 && (
+                        <div className="text-xs text-blue-600 mt-1">
+                          {customer.purchaseHistory.length} previous purchase(s)
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+                
+                <button
+                  onClick={() => setShowAddCustomer(true)}
+                  className="w-full px-4 py-2 border-2 border-dashed border-gray-300 text-gray-600 rounded-lg hover:border-blue-500 hover:text-blue-600"
+                >
+                  + Add New Customer
+                </button>
+              </>
+            ) : (
+              <div className="border rounded-lg p-3">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <div className="font-medium">{selectedCustomer.name}</div>
+                    <div className="text-sm text-gray-600">{selectedCustomer.phone}</div>
+                    <div className="text-sm text-gray-600">{selectedCustomer.email}</div>
+                  </div>
+                  <button
+                    onClick={() => setSelectedCustomer(null)}
+                    className="text-gray-400 hover:text-gray-600"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
+            <h3 className="font-semibold mb-3">Payment Method (Optional)</h3>
+            <select
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Select payment method</option>
+              {PAYMENT_METHODS.map(method => (
+                <option key={method} value={method}>{method}</option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            onClick={completeSale}
+            disabled={cart.length === 0 || !selectedCustomer}
+            className="w-full px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed font-semibold text-lg"
+          >
+            Complete Sale - ${cartTotal.toFixed(2)}
+          </button>
+        </div>
+      </div>
+
+      {showAddCustomer && (
+        <AddCustomerModal
+          onClose={() => setShowAddCustomer(false)}
+          onAdd={(customer) => {
+            const newCustomer = {
+              ...customer,
+              id: Date.now().toString(),
+              purchaseHistory: [],
+              dateAdded: new Date().toISOString()
+            };
+            const updated = [...customers, newCustomer];
+            setCustomers(updated);
+            DB.saveCustomers(updated);
+            setSelectedCustomer(newCustomer);
+            setShowAddCustomer(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SoldItemsView({ items, sales }) {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [dateFilter, setDateFilter] = useState({ start: '', end: '' });
+
+  const filteredItems = items.filter(item => {
+    const matchesSearch = !searchTerm ||
+      item.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.sku?.toLowerCase().includes(searchTerm.toLowerCase());
+    
+    const matchesDate = (!dateFilter.start || new Date(item.soldDate) >= new Date(dateFilter.start)) &&
+                        (!dateFilter.end || new Date(item.soldDate) <= new Date(dateFilter.end));
+    
+    return matchesSearch && matchesDate;
+  });
+
+  const totalRevenue = filteredItems.reduce((sum, item) => sum + (parseFloat(item.soldPrice) || 0), 0);
+  const totalCost = filteredItems.reduce((sum, item) => sum + (parseFloat(item.cost) || 0), 0);
+  const totalProfit = totalRevenue - totalCost;
+
+  return (
+    <div>
+      <h2 className="text-2xl font-semibold text-gray-900 mb-6">Sold Items ({filteredItems.length})</h2>
+
+      <div className="grid grid-cols-3 gap-4 mb-6">
+        <div className="bg-white p-6 rounded-lg border border-gray-200">
+          <div className="text-sm text-gray-500 mb-1">Total Revenue</div>
+          <div className="text-3xl font-bold text-green-600">${totalRevenue.toFixed(2)}</div>
+        </div>
+        <div className="bg-white p-6 rounded-lg border border-gray-200">
+          <div className="text-sm text-gray-500 mb-1">Total Cost</div>
+          <div className="text-3xl font-bold text-red-600">${totalCost.toFixed(2)}</div>
+        </div>
+        <div className="bg-white p-6 rounded-lg border border-gray-200">
+          <div className="text-sm text-gray-500 mb-1">Total Profit</div>
+          <div className="text-3xl font-bold text-blue-600">${totalProfit.toFixed(2)}</div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
+        <div className="flex items-center space-x-4">
+          <div className="flex-1 relative">
+            <Search className="w-5 h-5 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search sold items..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <input
+            type="date"
+            value={dateFilter.start}
+            onChange={(e) => setDateFilter({ ...dateFilter, start: e.target.value })}
+            className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <input
+            type="date"
+            value={dateFilter.end}
+            onChange={(e) => setDateFilter({ ...dateFilter, end: e.target.value })}
+            className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+        <table className="w-full">
+          <thead className="bg-gray-50 border-b border-gray-200">
+            <tr>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date Sold</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">SKU</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Item</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Cost</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sold Price</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Profit</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Customer</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200">
+            {filteredItems.map(item => {
+              const profit = (parseFloat(item.soldPrice) || 0) - (parseFloat(item.cost) || 0);
+              const customer = sales.find(s => s.items.some(i => i.itemId === item.id));
+              
+              return (
+                <tr key={item.id} className="hover:bg-gray-50">
+                  <td className="px-6 py-4 text-sm text-gray-700">
+                    {new Date(item.soldDate).toLocaleDateString()}
+                  </td>
+                  <td className="px-6 py-4 text-sm font-medium text-gray-900">{item.sku}</td>
+                  <td className="px-6 py-4 text-sm text-gray-700">{item.name}</td>
+                  <td className="px-6 py-4 text-sm text-gray-700">${parseFloat(item.cost || 0).toFixed(2)}</td>
+                  <td className="px-6 py-4 text-sm text-gray-700">${parseFloat(item.soldPrice).toFixed(2)}</td>
+                  <td className="px-6 py-4 text-sm">
+                    <span className={profit >= 0 ? 'text-green-600 font-medium' : 'text-red-600 font-medium'}>
+                      ${profit.toFixed(2)}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4 text-sm text-gray-700">
+                    {customer ? customer.customerName : 'N/A'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {filteredItems.length === 0 && (
+          <div className="text-center py-12 text-gray-500">
+            No sold items found.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ItemDetailModal({ item, onClose, onUpdate, onDelete, customFields, settings }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [editData, setEditData] = useState(item);
+  const [showHistory, setShowHistory] = useState(false);
+
+  const handleSave = () => {
+    onUpdate(item.id, editData);
+    setIsEditing(false);
+  };
+
+  const handlePrintLabel = () => {
+    const printWindow = window.open('', '', 'width=400,height=400');
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>Print Label</title>
+        </head>
+        <body style="display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+          <div style="text-align:center;">
+            <img src="${item.qrCode}" alt="QR Code" style="width:200px;height:200px;"/>
+            <div style="margin-top:10px;font-family:Arial;font-size:14px;font-weight:bold;">${item.sku}</div>
+          </div>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.print();
+  };
+
+  const totalGemstonesByType = item.gemstones?.reduce((acc, gem) => {
+    const key = gem.type;
+    if (!acc[key]) {
+      acc[key] = { weight: 0, unit: gem.weightUnit };
+    }
+    acc[key].weight += parseFloat(gem.weight) || 0;
+    return acc;
+  }, {}) || {};
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto">
+      <div className="bg-white rounded-lg max-w-4xl w-full my-8">
+        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between rounded-t-lg">
+          <h3 className="text-xl font-semibold text-gray-900">{item.name}</h3>
+          <div className="flex items-center space-x-2">
+            {!isEditing && (
+              <>
+                <button onClick={handlePrintLabel} className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg">
+                  <Printer className="w-5 h-5" />
+                </button>
+                <button onClick={() => setIsEditing(true)} className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg">
+                  <Edit2 className="w-5 h-5" />
+                </button>
+                <button onClick={() => onDelete(item.id)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                  <Trash2 className="w-5 h-5" />
+                </button>
+              </>
+            )}
+            <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-6 max-h-[calc(100vh-200px)] overflow-y-auto">
+          <div className="flex gap-6 mb-6">
+            <div className="flex-shrink-0">
+              <img src={item.qrCode} alt="QR Code" className="w-48 h-48 border rounded-lg" />
+              <div className="mt-2 text-center text-sm font-medium text-gray-700">{item.sku}</div>
+            </div>
+
+            <div className="flex-1 grid grid-cols-2 gap-4">
+              {!isEditing && (
+                <>
+                  <div>
+                    <div className="text-sm text-gray-500">Category</div>
+                    <div className="text-base font-medium">{item.category || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Status</div>
+                    <div>
+                      <span className={`px-2 py-1 text-xs rounded-full ${
+                        item.status === 'in_stock' ? 'bg-green-100 text-green-800' :
+                        item.status === 'sold' ? 'bg-gray-100 text-gray-800' :
+                        item.status === 'consignment' ? 'bg-yellow-100 text-yellow-800' :
+                        'bg-red-100 text-red-800'
+                      }`}>
+                        {item.status?.replace('_', ' ')}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Cost</div>
+                    <div className="text-base font-medium">${item.cost || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Selling Price</div>
+                    <div className="text-base font-medium">${item.sellingPrice}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Discount Price</div>
+                    <div className="text-base font-medium">${item.discountPrice || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Metal Type</div>
+                    <div className="text-base font-medium">{item.metalType || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Metal Weight</div>
+                    <div className="text-base font-medium">
+                      {item.metalWeight ? `${item.metalWeight}${item.metalWeightUnit}` : 'N/A'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Karat</div>
+                    <div className="text-base font-medium">{item.karat || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Size</div>
+                    <div className="text-base font-medium">{item.size || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Supplier</div>
+                    <div className="text-base font-medium">{item.supplierName || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500">Supplier Phone</div>
+                    <div className="text-base font-medium">{item.supplierPhone || 'N/A'}</div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {item.gemstones && item.gemstones.length > 0 && (
+            <div className="mb-6 p-4 bg-gray-50 rounded-lg">
+              <h4 className="font-semibold mb-3">Gemstones</h4>
+              <div className="space-y-2">
+                {item.gemstones.map((gem, index) => (
+                  <div key={index} className="text-sm">
+                    <span className="font-medium">{gem.quantity}x {gem.type}</span>
+                    <span className="text-gray-600 ml-2">{gem.weight}{gem.weightUnit}</span>
+                    {gem.details && <span className="text-gray-500 ml-2">({gem.details})</span>}
+                  </div>
+                ))}
+              </div>
+              {Object.keys(totalGemstonesByType).length > 0 && (
+                <div className="mt-3 pt-3 border-t border-gray-200">
+                  <div className="text-sm font-medium text-gray-700 mb-1">Total by Type:</div>
+                  {Object.entries(totalGemstonesByType).map(([type, data]) => (
+                    <div key={type} className="text-sm text-gray-600">
+                      {type}: {data.weight.toFixed(2)}{data.unit}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {item.description && (
+            <div className="mb-6">
+              <div className="text-sm font-medium text-gray-700 mb-1">Description</div>
+              <div className="text-gray-600">{item.description}</div>
+            </div>
+          )}
+
+          <div className="border-t pt-4">
+            <button
+              onClick={() => setShowHistory(!showHistory)}
+              className="text-blue-600 hover:text-blue-800 font-medium flex items-center space-x-2"
+            >
+              <span>Status History</span>
+              <span>{showHistory ? '▼' : '▶'}</span>
+            </button>
+            
+            {showHistory && (
+              <div className="mt-4 space-y-2">
+                {item.statusHistory?.map((history, index) => (
+                  <div key={index} className="flex items-start space-x-3 p-3 bg-gray-50 rounded-lg">
+                    <div className="flex-1">
+                      <div className="font-medium text-gray-900">{history.status?.replace('_', ' ')}</div>
+                      <div className="text-sm text-gray-500">{history.note}</div>
+                      <div className="text-xs text-gray-400 mt-1">
+                        {new Date(history.date).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {isEditing && (
+            <div className="flex justify-end space-x-3 pt-4 border-t mt-4">
+              <button
+                onClick={() => setIsEditing(false)}
+                className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSave}
+                className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2"
+              >
+                <Save className="w-4 h-4" />
+                <span>Save Changes</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CustomersView({ customers, setCustomers }) {
+  const [showAddCustomer, setShowAddCustomer] = useState(false);
+
+  const addCustomer = (customerData) => {
+    const newCustomer = {
+      ...customerData,
+      id: Date.now().toString(),
+      purchaseHistory: [],
+      dateAdded: new Date().toISOString()
+    };
+    const updated = [...customers, newCustomer];
+    setCustomers(updated);
+    DB.saveCustomers(updated);
+    setShowAddCustomer(false);
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <h2 className="text-2xl font-semibold text-gray-900">Customers ({customers.length})</h2>
+        <button
+          onClick={() => setShowAddCustomer(true)}
+          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Add Customer</span>
+        </button>
+      </div>
+
+      <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+        <table className="w-full">
+          <thead className="bg-gray-50 border-b border-gray-200">
+            <tr>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Phone</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Purchases</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200">
+            {customers.map(customer => (
+              <tr key={customer.id} className="hover:bg-gray-50">
+                <td className="px-6 py-4 text-sm font-medium text-gray-900">{customer.name}</td>
+                <td className="px-6 py-4 text-sm text-gray-700">{customer.email}</td>
+                <td className="px-6 py-4 text-sm text-gray-700">{customer.phone}</td>
+                <td className="px-6 py-4 text-sm text-gray-700">{customer.purchaseHistory?.length || 0}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {customers.length === 0 && (
+          <div className="text-center py-12 text-gray-500">
+            No customers found. Add your first customer to get started.
+          </div>
+        )}
+      </div>
+
+      {showAddCustomer && (
+        <AddCustomerModal
+          onClose={() => setShowAddCustomer(false)}
+          onAdd={addCustomer}
+        />
+      )}
+    </div>
+  );
+}
+
+function AddCustomerModal({ onClose, onAdd }) {
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    address: ''
+  });
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onAdd(formData);
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+      <div className="bg-white rounded-lg max-w-md w-full">
+        <div className="border-b border-gray-200 px-6 py-4 flex items-center justify-between">
+          <h3 className="text-xl font-semibold text-gray-900">Add New Customer</h3>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+            <input
+              type="text"
+              required
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            <input
+              type="email"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Phone *</label>
+            <input
+              type="tel"
+              required
+              value={formData.phone}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
+            <textarea
+              value={formData.address}
+              onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+              rows="3"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="flex justify-end space-x-3 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            >
+              Add Customer
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function ReportsView({ items, customers, sales }) {
+  const totalValue = items.filter(i => i.status !== 'sold').reduce((sum, item) => sum + (parseFloat(item.sellingPrice) || 0), 0);
+  const totalCost = items.filter(i => i.status !== 'sold').reduce((sum, item) => sum + (parseFloat(item.cost) || 0), 0);
+  const soldItems = items.filter(i => i.status === 'sold');
+  const totalRevenue = soldItems.reduce((sum, item) => sum + (parseFloat(item.soldPrice) || 0), 0);
+  const totalSoldCost = soldItems.reduce((sum, item) => sum + (parseFloat(item.cost) || 0), 0);
+  const totalProfit = totalRevenue - totalSoldCost;
+
+  const statusCounts = {
+    in_stock: items.filter(i => i.status === 'in_stock').length,
+    sold: soldItems.length,
+    consignment: items.filter(i => i.status === 'consignment').length,
+    repair: items.filter(i => i.status === 'repair').length
+  };
+
+  return (
+    <div>
+      <h2 className="text-2xl font-semibold text-gray-900 mb-6">Reports & Analytics</h2>
+
+      <div className="grid grid-cols-4 gap-4 mb-6">
+        <div className="bg-white p-6 rounded-lg border border-gray-200">
+          <div className="text-sm text-gray-500 mb-1">Total Items</div>
+          <div className="text-3xl font-bold text-gray-900">{items.length}</div>
+        </div>
+        <div className="bg-white p-6 rounded-lg border border-gray-200">
+          <div className="text-sm text-gray-500 mb-1">Inventory Value</div>
+          <div className="text-3xl font-bold text-green-600">${totalValue.toFixed(2)}</div>
+        </div>
+        <div className="bg-white p-6 rounded-lg border border-gray-200">
+          <div className="text-sm text-gray-500 mb-1">Total Revenue</div>
+          <div className="text-3xl font-bold text-blue-600">${totalRevenue.toFixed(2)}</div>
+        </div>
+        <div className="bg-white p-6 rounded-lg border border-gray-200">
+          <div className="text-sm text-gray-500 mb-1">Total Profit</div>
+          <div className="text-3xl font-bold text-purple-600">${totalProfit.toFixed(2)}</div>
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Items by Status</h3>
+        <div className="grid grid-cols-4 gap-4">
+          <div className="text-center p-4 bg-green-50 rounded-lg">
+            <div className="text-2xl font-bold text-green-600">{statusCounts.in_stock}</div>
+            <div className="text-sm text-gray-600">In Stock</div>
+          </div>
+          <div className="text-center p-4 bg-gray-50 rounded-lg">
+            <div className="text-2xl font-bold text-gray-600">{statusCounts.sold}</div>
+            <div className="text-sm text-gray-600">Sold</div>
+          </div>
+          <div className="text-center p-4 bg-yellow-50 rounded-lg">
+            <div className="text-2xl font-bold text-yellow-600">{statusCounts.consignment}</div>
+            <div className="text-sm text-gray-600">On Consignment</div>
+          </div>
+          <div className="text-center p-4 bg-red-50 rounded-lg">
+            <div className="text-2xl font-bold text-red-600">{statusCounts.repair}</div>
+            <div className="text-sm text-gray-600">For Repair</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200">
+        <h3 className="text-lg font-semibold mb-4">Recent Sales</h3>
+        <div className="space-y-3">
+          {sales.slice(-5).reverse().map(sale => (
+            <div key={sale.id} className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
+              <div>
+                <div className="font-medium">{sale.customerName}</div>
+                <div className="text-sm text-gray-600">
+                  {sale.items.length} item(s) • {new Date(sale.date).toLocaleDateString()}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="font-bold text-green-600">${sale.totalAmount.toFixed(2)}</div>
+                {sale.totalDiscount > 0 && (
+                  <div className="text-xs text-red-600">-${sale.totalDiscount.toFixed(2)} discount</div>
+                )}
+              </div>
+            </div>
+          ))}
+          {sales.length === 0 && (
+            <div className="text-center py-8 text-gray-500">No sales recorded yet</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsView({ settings, setSettings, customFields, setCustomFields }) {
+  const [localSettings, setLocalSettings] = useState(settings);
+  const [newFieldName, setNewFieldName] = useState('');
+  const [newFieldType, setNewFieldType] = useState('text');
+  const [newSupplier, setNewSupplier] = useState({ name: '', phone: '' });
+  const [newOption, setNewOption] = useState('');
+  const [editingList, setEditingList] = useState('');
+
+  const handleSaveSettings = () => {
+    setSettings(localSettings);
+    DB.saveSettings(localSettings);
+    alert('Settings saved successfully!');
+  };
+
+  const addCustomField = () => {
+    if (!newFieldName.trim()) return;
+    
+    const newField = {
+      id: 'custom_' + Date.now(),
+      name: newFieldName,
+      type: newFieldType
+    };
+    
+    const updated = [...customFields, newField];
+    setCustomFields(updated);
+    DB.saveCustomFields(updated);
+    setNewFieldName('');
+    setNewFieldType('text');
+  };
+
+  const removeCustomField = (fieldId) => {
+    const updated = customFields.filter(f => f.id !== fieldId);
+    setCustomFields(updated);
+    DB.saveCustomFields(updated);
+  };
+
+  const addToList = (listName) => {
+    if (!newOption.trim()) return;
+    
+    const updated = {
+      ...localSettings,
+      [listName]: [...(localSettings[listName] || []), newOption]
+    };
+    setLocalSettings(updated);
+    setNewOption('');
+  };
+
+  const removeFromList = (listName, value) => {
+    if (!confirm(`Are you sure you want to remove "${value}"? This may affect items using this value.`)) {
+      return;
+    }
+    if (!confirm(`Final warning: Removing "${value}" cannot be undone and may affect your inventory tracking.`)) {
+      return;
+    }
+    
+    const updated = {
+      ...localSettings,
+      [listName]: localSettings[listName].filter(v => v !== value)
+    };
+    setLocalSettings(updated);
+  };
+
+  const addSupplier = () => {
+    if (!newSupplier.name.trim() || !newSupplier.phone.trim()) return;
+    
+    const updated = {
+      ...localSettings,
+      suppliers: [...(localSettings.suppliers || []), { ...newSupplier }]
+    };
+    setLocalSettings(updated);
+    setNewSupplier({ name: '', phone: '' });
+  };
+
+  const removeSupplier = (index) => {
+    if (!confirm('Are you sure you want to remove this supplier?')) return;
+    
+    const updated = {
+      ...localSettings,
+      suppliers: localSettings.suppliers.filter((_, i) => i !== index)
+    };
+    setLocalSettings(updated);
+  };
+
+  return (
+    <div>
+      <h2 className="text-2xl font-semibold text-gray-900 mb-6">Settings</h2>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Security</h3>
+        <div className="space-y-4">
+          <div className="flex items-center">
+            <input
+              type="checkbox"
+              id="passwordEnabled"
+              checked={localSettings.passwordEnabled}
+              onChange={(e) => setLocalSettings({ ...localSettings, passwordEnabled: e.target.checked })}
+              className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+            />
+            <label htmlFor="passwordEnabled" className="ml-2 text-sm text-gray-700">Enable password protection</label>
+          </div>
+          
+          {localSettings.passwordEnabled && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+              <input
+                type="password"
+                value={localSettings.password}
+                onChange={(e) => setLocalSettings({ ...localSettings, password: e.target.value })}
+                className="w-full max-w-md px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Backup Settings</h3>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Backup Interval</label>
+          <select
+            value={localSettings.backupInterval}
+            onChange={(e) => setLocalSettings({ ...localSettings, backupInterval: e.target.value })}
+            className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Label Settings</h3>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Label Width (mm)</label>
+            <input
+              type="number"
+              value={localSettings.labelWidth}
+              onChange={(e) => setLocalSettings({ ...localSettings, labelWidth: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Label Height (mm)</label>
+            <input
+              type="number"
+              value={localSettings.labelHeight}
+              onChange={(e) => setLocalSettings({ ...localSettings, labelHeight: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Metal Types</h3>
+        <div className="flex space-x-2 mb-3">
+          <input
+            type="text"
+            placeholder="Add new metal type"
+            value={editingList === 'metalTypes' ? newOption : ''}
+            onFocus={() => setEditingList('metalTypes')}
+            onChange={(e) => setNewOption(e.target.value)}
+            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            onClick={() => addToList('metalTypes')}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+          >
+            Add
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {localSettings.metalTypes?.map(metal => (
+            <div key={metal} className="flex items-center space-x-1 px-3 py-1 bg-gray-100 rounded-full">
+              <span className="text-sm">{metal}</span>
+              <button onClick={() => removeFromList('metalTypes', metal)} className="text-red-600 hover:text-red-800">
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Gemstone Types</h3>
+        <div className="flex space-x-2 mb-3">
+          <input
+            type="text"
+            placeholder="Add new gemstone type"
+            value={editingList === 'gemstones' ? newOption : ''}
+            onFocus={() => setEditingList('gemstones')}
+            onChange={(e) => setNewOption(e.target.value)}
+            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            onClick={() => addToList('gemstones')}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+          >
+            Add
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {localSettings.gemstones?.map(gem => (
+            <div key={gem} className="flex items-center space-x-1 px-3 py-1 bg-gray-100 rounded-full">
+              <span className="text-sm">{gem}</span>
+              <button onClick={() => removeFromList('gemstones', gem)} className="text-red-600 hover:text-red-800">
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Categories</h3>
+        <div className="flex space-x-2 mb-3">
+          <input
+            type="text"
+            placeholder="Add new category"
+            value={editingList === 'categories' ? newOption : ''}
+            onFocus={() => setEditingList('categories')}
+            onChange={(e) => setNewOption(e.target.value)}
+            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            onClick={() => addToList('categories')}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+          >
+            Add
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {localSettings.categories?.map(cat => (
+            <div key={cat} className="flex items-center space-x-1 px-3 py-1 bg-gray-100 rounded-full">
+              <span className="text-sm">{cat}</span>
+              <button onClick={() => removeFromList('categories', cat)} className="text-red-600 hover:text-red-800">
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Suppliers</h3>
+        <div className="flex space-x-2 mb-3">
+          <input
+            type="text"
+            placeholder="Supplier name"
+            value={newSupplier.name}
+            onChange={(e) => setNewSupplier({ ...newSupplier, name: e.target.value })}
+            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <input
+            type="tel"
+            placeholder="Phone number"
+            value={newSupplier.phone}
+            onChange={(e) => setNewSupplier({ ...newSupplier, phone: e.target.value })}
+            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            onClick={addSupplier}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+          >
+            Add
+          </button>
+        </div>
+        <div className="space-y-2">
+          {localSettings.suppliers?.map((supplier, index) => (
+            <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+              <div>
+                <span className="font-medium">{supplier.name}</span>
+                <span className="text-sm text-gray-600 ml-2">{supplier.phone}</span>
+              </div>
+              <button onClick={() => removeSupplier(index)} className="text-red-600 hover:text-red-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-lg border border-gray-200 mb-6">
+        <h3 className="text-lg font-semibold mb-4">Custom Fields</h3>
+        <div className="space-y-4">
+          <div className="flex space-x-2">
+            <input
+              type="text"
+              placeholder="Field name"
+              value={newFieldName}
+              onChange={(e) => setNewFieldName(e.target.value)}
+              className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <select
+              value={newFieldType}
+              onChange={(e) => setNewFieldType(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="text">Text</option>
+              <option value="number">Number</option>
+              <option value="date">Date</option>
+            </select>
+            <button
+              onClick={addCustomField}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            >
+              Add Field
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {customFields.map(field => (
+              <div key={field.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                <div>
+                  <span className="font-medium">{field.name}</span>
+                  <span className="text-sm text-gray-500 ml-2">({field.type})</span>
+                </div>
+                <button
+                  onClick={() => removeCustomField(field.id)}
+                  className="text-red-600 hover:text-red-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <button
+          onClick={handleSaveSettings}
+          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2"
+        >
+          <Save className="w-4 h-4" />
+          <span>Save Settings</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default App;
